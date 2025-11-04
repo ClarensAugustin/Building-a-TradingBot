@@ -1,0 +1,152 @@
+import yfinance as yf
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# fetch historical data for a stock ex: apple
+ticker = "AAPL"
+data = yf.download(ticker, start="2024-01-01", end="2025-10-20")
+
+# display first few rows
+print(data.head())
+#print(f"\nTotal days of data: {len(data)}")
+
+# fix for multi-level columns - flatten them ?
+if isinstance(data.columns, pd.MultiIndex):
+    data.columns = data.columns.get_level_values(0)
+
+# force simple column names
+#data.columns = ['Open', 'High', 'Low', 'Close', 'Adj Close', 'Volume']
+
+print("Fixed columns", data.columns)
+print(f"Total days of data: {len(data)}")
+
+# calculate moving averages
+data['MA_20'] = data['Close'].rolling(window=20).mean()  # short term, 20 days
+data['MA_50'] = data['Close'].rolling(window=50).mean()  # long term, 50 days
+
+# Generate trading signals
+#data['Signal'] = 0 # Default: no signal
+
+# When MA_20 > MA_50, we want to hold (signal = 1)
+# When MA_20 < MA_50, we don't want to hold (signal = 0)
+#data['Signal'][50:] = data['MA_20'][50:] > data['MA_50'][50:]
+#data['Signal'] = data['Signal'].astype(int)
+data['Signal'] = 0
+data.iloc[50:, data.columns.get_loc('Signal')] = (data['MA_20'].iloc[50:] > data['MA_50'].iloc[50:]).astype(int)
+# Detect crossovers (when signal changes)
+data['Position'] = data['Signal'].diff()
+
+# Position = 1 means BUY (crossover up)
+# Position = -1 means SELL (crossover dowm)
+
+# Display the signals
+print("\nBuy signals (Position = 1):")
+buy_signals = (data[data['Position'] == 1][['Close', 'MA_20', 'MA_50']])
+print(buy_signals)
+
+print("\nSell signals (Position = -1):")
+sell_signals = (data[data['Position'] == -1][['Close', 'MA_20', 'MA_50']])
+print(sell_signals)
+
+
+# ========== BACKTESTING =========
+initial_capital = 10000  # starting with 10000
+position_size = .95      # use 95% of capital per trrade (keep 5 as buffer)
+stop_loss_pct = .05      # 5% stop loss
+take_profit_pct = .15    # 15% take profit
+
+shares = 0
+cash = initial_capital
+portfolio_value = []
+entry_price = 0
+trades_log = []
+
+for i in range (len(data)):
+    # Buy signal
+    if data['Position'].iloc[i] == 1 and cash > 0:
+        shares = cash /  data['Close'].iloc[i]  # Buy as many shares as possible
+        cash = 0
+        print(f"BUY on {data.index[i].date()}: Price ${data['Close'].iloc[i]:.2f}, Shares: {shares:.2f}")
+
+        # Sell signal
+    elif data['Position'].iloc[i] == -1 and shares > 0:
+        cash = shares * data['Close'].iloc[i]  # sell all shares
+        print(f"SELL on {data.index[i].date()}: Price ${data['Close'].iloc[i]:.2f}, Cash: ${cash:.2f}")
+
+    # Calculate current portfolio value
+    current_value = cash + (shares * data['Close'].iloc[i])
+    portfolio_value.append(current_value)
+
+# Add portfolio value to dataframe
+data['Portfolio_Value'] = portfolio_value
+
+# Final portfolio value
+final_value = portfolio_value[-1]
+total_return = ((final_value - initial_capital) / initial_capital) * 100
+
+# Buy and hold comparison
+buy_hold_shares = initial_capital / data['Close'].iloc[0]
+buy_hold_value = buy_hold_shares * data['Close'].iloc[-1]
+buy_hold_return = ((buy_hold_value - initial_capital) / initial_capital) * 100
+
+print("\n" + "="*50)
+print("BACKTESTING RESULTS")
+print("="*50)
+print(f"Initial Capital: ${initial_capital:,.2f}")
+print(f"Final Portfolio Value: ${final_value:,.2f}")
+print(f"Total Return: {total_return:.2f}")
+print(f"Number of Trades: {len(data[data['Position'] != 0])}")
+print(f"n--- Buy & Hold Comparison ---")
+print(f"Buy & Hold return: {buy_hold_return: .2f}%")
+print(f"Strategy vs Buy & Hold: {total_return - buy_hold_return:+.2f}%")
+
+# Plot portfolio value over time
+fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(14, 10), sharex= True)
+
+# Price chart with signals
+# Plot with buy/sell markers
+#plt.figure(figsize=(14, 7))
+ax1.plot(data['Close'], label ='Close Price', linewidth = 2, alpha = .8)
+ax1.plot(data['MA_20'], label ='20-Day MA', linewidth=1.5, alpha=0.7)
+ax1.plot(data['MA_50'], label ='50-Day MA', linewidth=1.5, alpha=0.7)
+
+# Mark buy signals
+ax1.plot(data[data['Position'] == 1].index,
+         data['Close'][data['Position'] == 1],
+         '^', markersize=12, color='green', label='Buy Signal')
+
+# Mark sell signals
+ax1.plot(data[data['Position'] == -1].index,
+         data['Close'][data['Position'] == -1],
+         'v', markersize=12, color='red', label='Sell Signal')
+ax1.set_ylabel('price ($)')
+ax1.set_title(f'{ticker} Trading Signals')
+ax1.legend()
+ax1.grid(True)
+
+
+# Portfolio value chart
+ax2.plot(data['Portfolio_Value'], label ='Strategy Portfolio', linewidth =2, color='blue')
+ax2.axhline(y=initial_capital, color='gray', linestyle='--', label='Initial Capital')
+buy_hold_portfolio = [initial_capital / data['Close'].iloc[0] * price for price in data['Close']]
+ax2.set_ylabel('Portfolio Value ($)')
+ax2.set_xlabel('Date')
+ax2.legend()
+ax2.grid(True)
+
+plt.tight_layout()
+plt.show()
+# display the data with indicators
+#print("\nData with indicators:")
+#print(data[['Close', 'MA_20', 'MA_50']].tail(10))
+
+# plot closing prices
+
+
+#plt.plot(data['Close'])
+#plt.title(f'{ticker} Price with Moving Averages')
+#plt.xlabel('Date')
+#plt.ylabel('price ($)')
+#plt.legend()
+#plt.grid(True)
+#plt.show()
